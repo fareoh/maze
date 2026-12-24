@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>桌上迷宮大逃脫</title>
+<meta name="claude:search" content="第一人稱 3D 迷宮小遊戲：化身小人在課桌上的文具迷宮中蒐集紙飛機零件、躲避手指與陷阱，最後滑翔降落。共五關。">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#1f4a3a;font-family:system-ui,"Noto Sans TC",sans-serif;color:#f4f7f0;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#hud{position:fixed;left:12px;right:12px;top:0;padding-top:calc(10px + env(safe-area-inset-top,0px));display:flex;justify-content:space-between;font-weight:700;text-shadow:0 1px 3px #000;pointer-events:none}
+#msg{position:fixed;top:18%;width:100%;text-align:center;font-weight:700;text-shadow:0 1px 4px #000;pointer-events:none}
+#ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0006}
+#box{background:#1f4a3a;border:8px solid #c99652;padding:20px;max-width:min(86vw,420px);max-height:80vh;overflow:auto;line-height:1.7}
+h1{margin:0 0 8px;color:#ffd23f}
+button:disabled{opacity:.45}
+#box a{display:inline-block;background:#4fc3f7;color:#102027;font-weight:700;padding:11px 18px;border-radius:4px;text-decoration:none}
+button{font:700 16px inherit;border:0;border-radius:4px;padding:11px 18px;margin:8px 8px 0 0;background:#ffd23f;color:#222}
+#pad{position:fixed;left:18px;bottom:calc(20px + env(safe-area-inset-bottom,0px));width:130px;height:130px;border-radius:50%;background:#fff3;border:2px solid #fff8;touch-action:none}
+#pad i{position:absolute;left:39px;top:39px;width:52px;height:52px;border-radius:50%;background:#ffd23f;pointer-events:none}
+#fire{margin:0;height:64px;padding:0;opacity:.8}
+#fire{position:fixed;right:16px;bottom:calc(30px + env(safe-area-inset-bottom,0px));width:84px;display:none}
+#dot{position:fixed;left:50%;top:50%;margin:-12px 0 0 -6px;display:none;font-size:24px;pointer-events:none}
+#cd{position:fixed;left:calc(50% - 30px);top:calc(50% + 18px);width:60px;height:6px;background:#0008;display:none;pointer-events:none}#cd i{display:block;height:100%;background:#ffd23f}
+canvas#map{position:fixed;right:10px;top:calc(44px + env(safe-area-inset-top,0px));display:none;pointer-events:none}
+:root{--u:clamp(130px,23vmin,200px)}
+#pad{width:var(--u);height:var(--u)}#pad i{left:30%;top:30%;width:40%;height:40%}
+#pad.lr{height:calc(var(--u)*.5);border-radius:99px}#pad.lr i{top:10%;height:80%}
+#boost,#fire{position:fixed;right:calc(20px + env(safe-area-inset-right,0px));width:calc(var(--u)*.65);height:calc(var(--u)*.65);border-radius:50%;margin:0;padding:0;opacity:.85}
+#boost{bottom:calc(24px + env(safe-area-inset-bottom,0px));background:#ff7a45;display:none}
+#fire{bottom:calc(36px + var(--u)*.65 + env(safe-area-inset-bottom,0px))}
+@media(min-width:700px) and (min-height:600px){#hud{font-size:22px}#msg{font-size:22px}#box{max-width:560px;font-size:19px;padding:32px}canvas#map{width:150px;height:225px}button{font-size:19px}}
+#pink{position:fixed;inset:0;background:#ff5fb0;opacity:0;mix-blend-mode:multiply;pointer-events:none;transition:opacity .6s}
+</style></head><body>
+<div id="hud"><span id="hp"></span><span id="info"></span></div>
+<div id="msg"></div><div id="dot">+</div>
+<div id="pad"><i></i></div>
+<button id="fire" data-k="Space">發射</button>
+<div id="cd"><i></i></div><canvas id="map" width="100" height="150"></canvas><button id="boost" data-k="ShiftLeft">加速</button><div id="pink"></div><div id="ov"><div id="box"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),C=3.5,T=THREE;
+const R=new T.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const cam=new T.PerspectiveCamera(72,1,.05,400);cam.rotation.order='YXZ';
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?82:68;cam.updateProjectionMatrix()}onresize=resize;resize();
+
+let S,maze,G,W,level=1,state='menu',keys={},p={},t=0,hp,parts,gun,items,traps,fingers,studs,exits,atk,cool,hurtT=0,msgT=0,plane,ring,fp,boss=null,zones=[],shots=[],goal;
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;
+const texes={};
+function skin(m,kind,rx,ry){const k=kind+rx+ry;if(!texes[k]){const v=document.createElement('canvas');v.width=v.height=512;const c=v.getContext('2d'),Q=Math.random;
+ const base={wood:'#d8a864',tile:'#b58b62',brick:'#39423a',asphalt:'#2a2d33',water:'#1d86b8',sand:'#e8cf8e'}[kind];c.fillStyle=base;c.fillRect(0,0,512,512);
+ const speck=(n,a)=>{for(let i=0;i<n;i++){c.fillStyle=Q()<.5?`rgba(0,0,0,${a})`:`rgba(255,255,255,${a})`;c.fillRect(Q()*512,Q()*512,2+Q()*2,2+Q()*2)}};
+ if(kind=='wood'){for(let i=0;i<180;i++){const y=Q()*512;c.strokeStyle=`rgba(110,60,20,${.08+Q()*.25})`;c.lineWidth=1+Q()*3;c.beginPath();c.moveTo(0,y);c.bezierCurveTo(170,y+Q()*16-8,340,y+Q()*16-8,512,y);c.stroke()}speck(2500,.06)}
+ if(kind=='tile'){for(let x=0;x<4;x++)for(let y=0;y<4;y++){c.fillStyle=`rgba(255,240,210,${Q()*.18})`;c.fillRect(x*128+3,y*128+3,122,122)}speck(4000,.1)}
+ if(kind=='brick'){for(let y=0;y<16;y++)for(let x=-1;x<8;x++){c.fillStyle=`hsl(${80+Q()*50},${10+Q()*15}%,${22+Q()*14}%)`;c.fillRect(x*72+(y%2)*36,y*32+3,67,27)}speck(5000,.15)}
+ if(kind=='asphalt'||kind=='sand')speck(9000,.14);
+ if(kind=='water'){for(let i=0;i<260;i++){c.strokeStyle=`rgba(220,250,255,${.08+Q()*.25})`;c.lineWidth=2;c.beginPath();c.arc(Q()*512,Q()*512,8+Q()*26,.3,2.6);c.stroke()}}
+ const t=texes[k]=new T.CanvasTexture(v);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rx,ry);t.anisotropy=R.capabilities.getMaxAnisotropy()}
+ m.material=new T.MeshStandardMaterial({map:texes[k],roughness:kind=='water'?.2:.8,metalness:kind=='water'?.25:0});m.castShadow=false;if(kind=='water')S.userData.water=texes[k];return m}
+function bake(g){g.updateMatrixWorld(true);const set=new Map();g.traverse(m=>{if(!m.isMesh)return;const q=m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone();q.applyMatrix4(m.matrixWorld);let b=set.get(m.material);if(!b)set.set(m.material,b={p:[],n:[]});for(const v of q.attributes.position.array)b.p.push(v);for(const v of q.attributes.normal.array)b.n.push(v);q.dispose()});
+ g.clear();set.forEach((b,mat)=>{const q=new T.BufferGeometry();q.setAttribute('position',new T.Float32BufferAttribute(b.p,3));q.setAttribute('normal',new T.Float32BufferAttribute(b.n,3));const m=new T.Mesh(q,mat);m.castShadow=m.receiveShadow=true;g.add(m)})}
+function light(){let l=S.userData.sun;if(l===undefined){l=S.userData.sun=S.children.find(c=>c.isDirectionalLight)||null;if(l){l.castShadow=true;l.shadow.mapSize.set(2048,2048);const q=l.shadow.camera;q.left=q.bottom=-30;q.right=q.top=30;q.far=120;l.shadow.bias=-.0005;l.shadow.normalBias=.04;S.add(l.target)}}
+ if(l){l.target.position.set(cam.position.x,0,cam.position.z-6);l.position.set(cam.position.x+12,30,cam.position.z+8)}
+ const w=S.userData.water;if(w){w.offset.y=t*.04;w.offset.x=Math.sin(t*.7)*.02}}
+let slowT=0;
+const mats={},M=c=>mats[c]||(mats[c]=new T.MeshStandardMaterial({color:c,roughness:.55,metalness:.08}));
+function mesh(g,c,x=0,y=0,z=0,par=S){const m=new T.Mesh(g,M(c));m.castShadow=m.receiveShadow=true;m.position.set(x,y,z);par.add(m);return m}
+const geo={};
+function rbox(w,h,d){const k=[w,h,d].join();if(geo[k])return geo[k];const g=new T.BoxGeometry(w,h,d,3,3,3),P=g.attributes.position,N=g.attributes.normal,r=Math.min(w,h,d)*.18,H=[w/2,h/2,d/2],v=new T.Vector3(),c=new T.Vector3();
+ for(let i=0;i<P.count;i++){v.fromBufferAttribute(P,i);const q=v.toArray().map((a,n)=>Math.abs(a)>H[n]*.6?Math.sign(a)*H[n]:Math.sign(a)*(H[n]-r));c.fromArray(q.map((a,n)=>Math.max(r-H[n],Math.min(H[n]-r,a))));v.fromArray(q).sub(c);if(v.lengthSq()){v.normalize();N.setXYZ(i,v.x,v.y,v.z);v.multiplyScalar(r)}v.add(c);P.setXYZ(i,v.x,v.y,v.z)}return geo[k]=g}
+const box=(w,h,d,c,x,y,z,par)=>mesh(rbox(w,h,d),c,x,y,z,par);
+const cyl=(a,b,h,c,x,y,z,par,n=28)=>mesh(new T.CylinderGeometry(a,b,h,n),c,x,y,z,par);
+const ball=(r,c,x,y,z,par)=>mesh(new T.SphereGeometry(r,32,24),c,x,y,z,par);
+const group=(x=0,y=0,z=0,par=S)=>{const g=new T.Group();g.position.set(x,y,z);par.add(g);return g};
+const wx=i=>(i-(W-1)/2)*C,tile=x=>Math.round(x/C+(W-1)/2);
+const rnd=n=>Math.random()*n|0,shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+const say=(s,d=2.5)=>{$('msg').textContent=s;msgT=d};
+
+function panel(html,btns){state='menu';document.exitPointerLock&&document.exitPointerLock();keys={};
+ $('box').innerHTML=html;btns.forEach(([n,f])=>{const b=document.createElement('button');b.textContent=n;b.disabled=!f;b.onclick=()=>{$('ov').style.display='none';f()};$('box').append(b)});$('ov').style.display='flex'}
+
+function face(g,y,z,k){for(const q of[-1,1]){ball(.24*k,'#fff',q*.36*k,y+.15*k,z,g);ball(.12*k,'#222',q*.36*k,y+.15*k,z+.2*k,g);box(.42*k,.09*k,.1*k,'#3b2a20',q*.36*k,y+.48*k,z+.12*k,g);ball(.25*k,'#f1c7a1',q*k,y,z-.95*k,g)}
+ ball(.14*k,'#e5ad88',0,y-.12*k,z+.14*k,g);mesh(new T.TorusGeometry(.26*k,.05*k,8,16,Math.PI),'#a3433f',0,y-.4*k,z+.06*k,g).rotation.z=Math.PI}
+function hand(g,x,y,z){ball(1.3,'#f1c7a1',x,y,z,g);for(let i=-1;i<2;i++)cyl(.3,.3,1.8,'#f1c7a1',x+i*.7,y-1.4,z,g)}
+const lathe=(pts,c,x,y,z,par,n=36)=>mesh(new T.LatheGeometry(pts.map(q=>new T.Vector2(...q)),n),c,x,y,z,par);
+let env;function shiny(m,o){if(!env){const e=new T.Scene();e.background=new T.Color('#8fa6bd');for(const[x,y,z,c]of[[0,8,0,'#fff'],[8,2,3,'#ffe2b0'],[-8,1,-4,'#56657a'],[0,-8,0,'#3a3128']]){const b=new T.Mesh(new T.BoxGeometry(6,6,6),new T.MeshBasicMaterial({color:c}));b.position.set(x,y,z);e.add(b)}env=new T.PMREMGenerator(R).fromScene(e,.04).texture}
+ m.material=new T.MeshStandardMaterial(Object.assign({color:m.material.color,envMap:env,roughness:.22,metalness:.6},o));return m}
+const torso=(g,c,w)=>lathe([[0,-2],[4,-2],[3.5,3],[4.4,9],[4.8,12],[3,14],[1.5,14.6],[1.4,16],[0,16]],c,0,0,0,g).scale.set(w,1,.65);
+const arm=(g,c,x,y)=>lathe([[0,-5.5],[.7,-5.3],[.85,-3],[1,0],[1.15,4],[.9,5.4],[0,5.6]],c,x,y,0,g);
+function ruler(x,z){const r=box(1.4,.2,1.4,'#f7b32b',x,4,z);for(let i=-6;i<=6;i++)box(i%3?.3:.55,.02,.04,'#222',i%3?.5:.38,.11,i*.1,r);return r}
+function build(){
+ S=new T.Scene();S.background=new T.Color('#cfe3ea');
+ S.add(new T.HemisphereLight(0xffffff,0x806850,.85));const sun=new T.DirectionalLight(0xffffff,.45);sun.position.set(20,40,10);S.add(sun);
+ W=7+level*2;const half=W*C/2,D=half+7;
+ // 教室與課桌
+ skin(box(150,1,150,'#b58b62',0,-31,0),'tile',6,6);box(150,70,1,'#e9e2cc',0,4,-75);box(70,26,1,'#2d5c47',0,8,-74);
+ box(74,2,2,'#c99652',0,-6,-73);for(let i=0;i<7;i++)box(14+rnd(20),.5,.3,'#e8f0e8',-14,17-i*3,-73.3);mesh(new T.TorusGeometry(4,.5,10,32),'#444',52,18,-74);box(.4,3,.3,'#222',52,19.3,-74);box(2.4,.4,.3,'#222',53,18,-74);
+ for(const x of[-58,66]){box(18,22,.6,'#fff',x,6,-74.4);box(16,20,.8,'#9fd3f0',x,6,-74.2);box(.6,20,1,'#fff',x,6,-74);box(16,.6,1,'#fff',x,6,-74)}skin(box(D*2,1.5,D*2,'#d8a864',0,-.77,0),'wood',2,2);
+ for(const a of[-1,1])for(const b of[-1,1])box(2,29,2,'#777f86',a*(D-2),-16,b*(D-2));
+ // 迷宮
+ G=Array.from({length:W},()=>Array(W).fill(1));
+ const dirs=[[1,0],[-1,0],[0,1],[0,-1]],dist={};
+ (function carve(i,j,d){G[j][i]=0;dist[i+','+j]=d;for(const[a,b]of shuffle([...dirs])){const x=i+a*2,y=j+b*2;if(x>0&&y>0&&x<W-1&&y<W-1&&G[y][x]){G[j+b][i+a]=0;carve(x,y,d+1)}}})(1,W-2,0);
+ G[W-1][1]=0;
+ const sides=[];for(let k=1;k<W;k+=2)sides.push([k,0,k,1],[0,k,1,k],[W-1,k,W-2,k]);
+ const chosen=[];for(const e of shuffle(sides)){if(chosen.length<2&&chosen.every(c=>Math.abs(c[0]-e[0])+Math.abs(c[1]-e[1])>3))chosen.push(e)}
+ chosen.sort((a,b)=>dist[b[2]+','+b[3]]-dist[a[2]+','+a[3]]);
+ exits=chosen.map((e,n)=>{G[e[1]][e[0]]=0;const col=n==0?'#0b5d23':'#b5f0a8';box(C*.9,.06,C*.9,col,wx(e[0]),.03,wx(e[1]));box(.2,3,.2,col,wx(e[0]),1.5,wx(e[1]));return{i:e[0],j:e[1],real:n==0}});
+ const re=exits[0];
+ maze=group();
+ const cols=['#f6c429','#e4573d','#3f88c5','#59a96a','#8e6bbd'];
+ G.forEach((row,j)=>row.forEach((v,i)=>{if(!v)return;const c=cols[rnd(5)],k=rnd(3),x=0,z=0,cell=group(wx(i),0,wx(j),maze);cell.scale.set(C/2,1.6,C/2);
+  if(k==0)for(const a of[-.5,.5])for(const b of[-.5,.5]){cyl(.48,.48,2,c,x+a,1,z+b,cell,6);cyl(.5,.5,.14,'#c9ced3',x+a,.3,z+b,cell);cyl(.5,.5,.22,'#f29ca3',x+a,.11,z+b,cell);for(const y of[.25,.35])cyl(.515,.515,.025,'#7d858c',x+a,y,z+b,cell);box(.06,.9,.02,'#ffe9a0',x+a,1.2,z+b+(b>0?.42:-.42),cell);cyl(0,.48,.5,'#e8c39a',x+a,2.25,z+b,cell,6);cyl(0,.15,.16,'#333',x+a,2.44,z+b,cell)}
+  else if(k==1){box(2,1.5,2,'#f29ca3',x,.75,z,cell);box(2,.9,2,'#3f6fb5',x,1.95,z,cell);for(const q of[-1,1]){box(1.3,.45,.04,'#fff',0,1.95,q,cell);box(.04,.45,1.3,'#fff',q,1.95,0,cell)}}
+  else for(let n=0;n<4;n++){box(2,.5,2,cols[(n+i)%5],x,.3+n*.6,z,cell);box(1.9,.1,2.01,'#fffbe8',x,.6+n*.6,z,cell);box(.6,.2,.03,'#ffd86b',0,.3+n*.6,1.01,cell)}}));
+ bake(maze);
+ // 死路:零件、隱藏道具
+ const open=[];for(let j=1;j<W-1;j++)for(let i=1;i<W-1;i++)if(!G[j][i]&&!(i==1&&j>=W-3))open.push([i,j]);
+ shuffle(open);const dead=c=>dirs.filter(([a,b])=>G[c[1]+b][c[0]+a]).length==3;
+ open.sort((a,b)=>dead(b)-dead(a));
+ items=open.splice(0,4).map((c,n)=>{const g=group(wx(c[0]),.8,wx(c[1]));
+  if(n==0){box(.6,.03,.45,'#fff',0,0,0,g)}else if(n==1){mesh(new T.TorusGeometry(.25,.1,8,20),'#e9c46a',0,0,0,g)}else if(n==2){mesh(new T.TorusGeometry(.2,.04,6,20),'#9aa5ad',0,0,0,g).scale.y=1.7}
+  else{box(.18,.2,.7,'#c0392b',0,0,0,g);box(.14,.35,.18,'#7a4a2a',0,-.22,.22,g);mesh(new T.TorusGeometry(.14,.03,6,16),'#2ecc71',0,.05,-.36,g)}
+  return{g,n,name:['紙張','膠帶','迴紋針','橡皮筋連發槍'][n]}});
+ // 陷阱:圖釘、膠水、拍落的尺
+ const straight=shuffle(open.filter(([i,j])=>(G[j][i-1]&&G[j][i+1])||(G[j-1][i]&&G[j+1][i])));
+ traps=straight.slice(0,2+level*2).map((c,n)=>{const type=n%3,alongZ=G[c[1]][c[0]-1]&&G[c[1]][c[0]+1],o=(Math.random()<.5?-1:1)*C*.28,x=wx(c[0])+(alongZ?o:0),z=wx(c[1])+(alongZ?0:o);
+  if(type==0){const g=group(x,0,z);for(let k=0;k<5;k++){const a=k*1.26;cyl(.16,.16,.05,'#d62828',Math.cos(a)*.3,.03,Math.sin(a)*.3,g,10);cyl(0,.05,.35,'#bbb',Math.cos(a)*.3,.22,Math.sin(a)*.3,g)}return{type,x,z}}
+  if(type==1){cyl(.7,.7,.04,'#f4f1c9',x,.03,z,S,18);return{type,x,z}}
+  return{type,x,z,o:Math.random()*4,g:ruler(x,z)}});
+ // 學生
+ const n=Math.min(2+level,6);
+ studs=Array.from({length:n},(_,k)=>{const a=-Math.PI/2+(k-(n-1)/2)*(Math.PI*1.7/n),r=D+6,g=group(Math.cos(a)*r,-14,Math.sin(a)*r);
+  torso(g,cols[k%5],1);ball(4.5,'#f1c7a1',0,19,0,g);ball(4.7,'#3b2a20',0,20.5,-1,g);
+  face(g,19,4.3,4.4);box(3,.8,.5,'#fff',0,13.6,2.6,g);for(const s of[-1,1]){hand(g,s*5.8,2,1);arm(g,'#f1c7a1',s*5.6,7)}
+  g.lookAt(0,-14,0);return{g,hp:4+level*3}});
+ // 入口的小人
+ const me=group(wx(1),0,wx(W-1));cyl(.18,.28,.7,'#2a6fdb',0,.5,0,me,12);ball(.22,'#f1c7a1',0,1.05,0,me);ball(.23,'#3b2a20',0,1.12,-.05,me);face(me,1.04,.2,.2);box(.3,.4,.18,'#e4573d',0,.55,-.27,me);for(const q of[-1,1]){cyl(.07,.07,.3,'#333',q*.12,.15,0,me);cyl(.05,.05,.45,'#f1c7a1',q*.28,.55,0,me).rotation.z=q*.4}
+ fingers=[];zones=[];shots=[];boss=null;return me}
+
+let me,intro;
+function start(){$('pink').style.opacity=0;$('map').style.display='none';$('fire').textContent='發射';pad.className=stage==2||stage==3?'lr':'';$('boost').style.display=stage==1||stage==4?'block':'none';if(stage==2)return sewer();if(stage==3)return sea();if(stage==4)return road();me=build();hp=HP();parts=0;gun=false;atk=4;cool=0;p={x:wx(1),z:wx(W-1),yaw:0,pit:0};intro=0;state='intro';say('第 1 關：蒐集 3 個零件，找出真正的出口',5);$('fire').style.display=$('dot').style.display=$('cd').style.display='none'}
+const lose=why=>{const b=[['重新挑戰本關',start],['回首頁',home]];if(state=='fight')b.unshift([boss?'再戰老師':'再戰學生',retry]);panel('<h1>被抓住了！</h1><p>'+why+'</p>',b)};
+function hurt(d,why){if(hurtT>0)return;hp-=d;hurtT=1.2;say(why,1.2);if(hp<=0)lose(why+'，體力耗盡。')}
+
+function finger(){let x=p.x+Math.random()-.5,z=p.z+Math.random()-.5;
+ if(state=='maze'){let d=1.6+Math.random()*1.4;const at=()=>[p.x-Math.sin(p.yaw)*d,p.z-Math.cos(p.yaw)*d];while(d>1.2&&solid(...at()))d-=.2;if(solid(...at()))return;[x,z]=at()}
+ const g=group(x,14,z);
+ lathe([[0,-.3],[.34,-.22],[.52,.1],[.57,.7],[.5,1.6],[.6,2.75],[.53,3.3],[.63,4.8],[.68,5.6],[.62,6.3],[.78,9]],'#eebd96',0,0,0,g);shiny(ball(.4,'#f3b6b4',0,.65,.47,g),{metalness:0,roughness:.18}).scale.set(1,1.45,.35);
+ const sh=mesh(new T.CircleGeometry(.9,20),'#b00020',x,.06,z);sh.rotation.x=-Math.PI/2;
+ sh.material=new T.MeshBasicMaterial({color:0xb00020,transparent:true,opacity:.5,depthTest:false});fingers.push({g,sh,t:0})}
+
+function solid(x,z){const i=tile(x),j=tile(z);const a=Math.max(Math.abs(x),Math.abs(z));if(state=='fight')return a>edge();if(state=='run')return a>edge()||a<W*C/2;if(j>=W)return true;return!!(G[j]&&G[j][i])}
+function move(dt,sp){const f=(keys.KeyW||keys.ArrowUp?1:0)-(keys.KeyS||keys.ArrowDown?1:0),s=(keys.KeyD?1:0)-(keys.KeyA?1:0)+sx();
+ p.yaw+=turnIn()*2.4*dt;sp*=keys.ShiftLeft?1.6:1;
+ const c=Math.cos(p.yaw),n=Math.sin(p.yaw),l=Math.hypot(f,s)||1,dx=(-n*f+c*s)/l*sp*dt,dz=(-c*f-n*s)/l*sp*dt,r=.3;
+ const free=(x,z)=>![[r,r],[r,-r],[-r,r],[-r,-r]].some(([a,b])=>solid(x+a,z+b));
+ if(free(p.x+dx,p.z))p.x+=dx;if(free(p.x,p.z+dz))p.z+=dz;
+ cam.position.set(p.x,1.3,p.z);cam.rotation.set(p.pit,p.yaw,0)}
+
+const edge=()=>W*C/2+6.6,red=o=>new T.MeshBasicMaterial({color:0xd00020,transparent:true,opacity:o,side:T.DoubleSide,depthWrite:false});
+function clear(){[...fingers.flatMap(f=>[f.g,f.sh]),...zones.map(z=>z.m),...shots.map(s=>s.m)].forEach(o=>S.remove(o));fingers=[];zones=[];shots=[]}
+const hud=on=>$('fire').style.display=$('dot').style.display=$('cd').style.display=on?'block':'none';
+function escaped(){const b=parts>=3?[['跑向桌邊起飛',run]]:[];if(gun)b.push(['拿起橡皮筋槍迎戰',fight]);
+ panel('<h1>走出迷宮！</h1><p>學生發現你了！'+(parts>=3?'紙飛機要跑到桌邊的綠旗才能起飛。':'零件不足，只能用武器對戰。')+'</p>',b)}
+function run(){state='run';clear();atk=1;const h=W*C/2,d=h+5.5;
+ if(Math.abs(p.x)>Math.abs(p.z))p.x=Math.sign(p.x)*(h+.5);else p.z=Math.sign(p.z)*(h+.5);
+ const far=([x,z])=>Math.hypot(x-p.x,z-p.z),[x,z]=[[d,0],[-d,0],[0,d],[0,-d]].sort((a,b)=>far(b)-far(a))[0];
+ goal={x,z,m:group(x,0,z)};mesh(new T.TorusGeometry(1.3,.15,8,30),'#19c37d',0,.1,0,goal.m).rotation.x=Math.PI/2;
+ cyl(.08,.08,5,'#fff',0,2.5,0,goal.m);box(1.6,.9,.08,'#19c37d',.8,4.5,0,goal.m);say('沿著迷宮外圍跑到綠旗！小心紅圈',4)}
+function fight(){state='fight';clear();if(boss){S.remove(boss.g);boss=null}
+ maze.visible=false;traps.forEach(o=>o.type==2&&(o.g.visible=false));items.forEach(o=>o.g.visible=false);
+ studs.forEach(s=>{s.hp=4+level*3;s.g.position.y=-14});p={x:0,z:W*C/2,yaw:0,pit:.25};hp=HP();atk=1.5;cool=0;hud(true);say('射擊學生！紅圈是手指落點',4)}
+function retry(){if(!boss)return fight();clear();state='fight';hp=HP();boss.hp=boss.max;boss.cd=2;p={x:0,z:W*C/2,yaw:0,pit:.4};hud(true)}
+function spawnBoss(){clear();const g=group(0,-14,-(edge()+7));g.scale.setScalar(1.5);
+ torso(g,'#3d4a5c',1.15);box(1.6,9,.3,'#c0392b',0,9,3.1,g);ball(4.5,'#f1c7a1',0,19,0,g);ball(4.7,'#777',0,20.6,-1,g);face(g,19,4.3,4.4);box(1,.25,.2,'#222',0,19.6,4.9,g);box(5,.9,.5,'#fff',0,13.8,3.1,g);
+ for(const s of[-1,1]){mesh(new T.TorusGeometry(1.1,.18,6,20),'#222',s*1.7,19.3,4.5,g);arm(g,'#3d4a5c',s*6.2,6);hand(g,s*6.4,0,1)}
+ const max=studs.length*(4+level*3)*2;boss={g,hp:max,max,cd:3,turn:0,flash:0};hp=HP();say('老師出現了！',3)}
+function paint(geo,x,z,par,o=.35){const m=new T.Mesh(geo,red(o));m.position.set(x,.05,z);m.rotation.x=-Math.PI/2;par.add(m)}
+function zone(build,test,warn=1.6-level*.1){const m=group();build(m);zones.push({m,test,warn,t:0})}
+function attack(){const k=boss.turn++%4,d=edge(),px=p.x,pz=p.z;
+ if(k==0){const off=Math.random()*5,md=v=>((v-off)%5+5)%5;say('網格攻擊！',1.2);
+  zone(m=>{for(let v=off-45;v<d;v+=5){if(v+1.5<-d)continue;paint(new T.PlaneGeometry(1.5,d*2),v+.75,0,m);paint(new T.PlaneGeometry(d*2,1.5),0,v+.75,m)}},(x,z)=>md(x)<1.5||md(z)<1.5)}
+ if(k==1){const a=Math.atan2(-(pz+d),px),r=d*2+4;say('扇形攻擊！',1.2);
+  zone(m=>paint(new T.CircleGeometry(r,24,a-.5,1),0,-d,m),(x,z)=>{const b=Math.atan2(-(z+d),x);return Math.hypot(x,z+d)<r&&Math.abs(Math.atan2(Math.sin(b-a),Math.cos(b-a)))<.5})}
+ if(k==2){const r=5+level*.3;say('圓形攻擊！',1.2);zone(m=>paint(new T.CircleGeometry(r,40),px,pz,m),(x,z)=>Math.hypot(x-px,z-pz)<r)}
+ if(k==3){say('數學課本：sin x、cos x！',2.5);
+  zone(m=>{const cv=document.createElement('canvas');cv.width=256;cv.height=160;const c=cv.getContext('2d');c.fillStyle='#1d4e89';c.fillRect(0,0,256,160);c.fillStyle='#fff';c.textAlign='center';c.font='bold 44px sans-serif';c.fillText('數學',128,65);c.fillText('sin  cos',128,125);
+   const b=new T.Mesh(new T.PlaneGeometry(8,5),new T.MeshBasicMaterial({map:new T.CanvasTexture(cv)}));b.position.set(px,4,-d);m.add(b);
+   for(const f of[Math.sin,Math.cos])for(let z=-d;z<d;z+=.8)paint(new T.CircleGeometry(.15,8),px+4*f(z*.5),z,m)},()=>false,4.5);
+  [Math.sin,Math.cos].forEach((f,n)=>{for(let i=0;i<14;i++){const m=ball(.45,n?'#8e44ad':'#e53935',0,.6,0);m.visible=false;shots.push({m,f,cx:px,z:-d-9-i*1.3})}})}}
+function shoot(){if(state!='fight'||cool>0)return;cool=.6;const ray=new T.Raycaster();cam.updateMatrixWorld();ray.setFromCamera({x:0,y:0},cam);
+ const hit=ray.intersectObjects(boss?[boss.g]:studs.filter(s=>s.hp>0).map(s=>s.g),true)[0];
+ const line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(p.x,.9,p.z),hit?hit.point:ray.ray.at(30,new T.Vector3())]),new T.LineBasicMaterial({color:0x19c37d}));S.add(line);setTimeout(()=>S.remove(line),90);
+ if(!hit)return;
+ if(boss){boss.hp--;boss.flash=.12;if(boss.hp<=0)crown();return}
+ const s=studs.find(s=>s.g==hit.object.parent);s.hp--;s.flash=.15;say(s.hp>0?'命中！對方耐力剩 '+s.hp:'一名學生投降了！',1);
+ if(studs.every(s=>s.hp<=0))spawnBoss()}
+let king=0;
+function crown(){clear();state='king';king=0;hud(false);document.exitPointerLock&&document.exitPointerLock();
+ boss.g.position.y=-22;boss.g.scale.setScalar(1.5);
+ const me=group(0,13,boss.g.position.z);me.scale.setScalar(2.5);cyl(.18,.28,.7,'#2a6fdb',0,.5,0,me,12);ball(.22,'#f1c7a1',0,1.05,0,me);ball(.23,'#3b2a20',0,1.12,-.05,me);face(me,1.04,.2,.2);box(.3,.4,.18,'#e4573d',0,.55,-.27,me);for(const q of[-1,1]){cyl(.07,.07,.3,'#333',q*.12,.15,0,me);cyl(.05,.05,.45,'#f1c7a1',q*.28,.55,0,me).rotation.z=q*.4}
+ cyl(.24,.2,.16,'#ffd23f',0,1.3,0,me,10);for(let i=0;i<5;i++)cyl(0,.06,.18,'#ffd23f',Math.cos(i*1.26)*.18,1.46,Math.sin(i*1.26)*.18,me);
+ say('你站上老師頭頂，稱王！',8)}
+function glide(){state='glide';clear();hud(false);const l=Math.hypot(goal.x,goal.z),dx=goal.x/l,dz=goal.z/l;S.remove(goal.m);
+ fp=new T.Vector3(goal.x+dx*3,7,goal.z+dz*3);p.yaw=Math.atan2(-dx,-dz);
+ plane=group();const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([0,0,-1.6,-1.3,.1,.8,0,-.1,.8, 0,0,-1.6,0,-.1,.8,1.3,.1,.8, 0,0,-1.6,0,-.1,.8,0,-.6,.8],3));g.computeVertexNormals();
+ plane.add(new T.Mesh(g,new T.MeshLambertMaterial({color:'#fff',side:T.DoubleSide})));
+ ring=mesh(new T.TorusGeometry(5,.5,8,40),'#ff4d4d',goal.x+dx*50,-30,goal.z+dz*50);ring.rotation.x=Math.PI/2;if(stage==1){for(const a of[-4,4])box(1,16,1,'#7a4a2a',ring.position.x+a,-22,ring.position.z);box(9,1,1,'#7a4a2a',ring.position.x,-14,ring.position.z)}say('左右轉向，▲俯衝、▼拉高，降落在紅圈',5)}
+const next=(title,text)=>panel('<h1>'+title+'</h1><p>'+text+'</p>',[['前往第 '+(stage+1)+' 關',()=>{stage++;start()}]]);
+function update(dt){t+=dt;msgT-=dt;if(msgT<0)$('msg').textContent='';hurtT-=dt;cool-=dt;$('cd').firstChild.style.width=Math.max(0,1-cool/.6)*100+'%';
+ if(!S)return;
+ if(state=='sewer')return sewerUpdate(dt);if(state=='cine')return cineUpdate(dt);if(state=='sea'||state=='eagle')return seaUpdate(dt);if(state=='road')return roadUpdate(dt);
+ if(state=='intro'){intro+=dt/4;const k=Math.min(1,intro),e=k*k*(3-2*k);
+  cam.position.set(wx(1)*e,(W*C*1.2+10)*(1-e)+1.3*e,(W*C+10)*(1-e)+wx(W-1)*e);cam.rotation.set(-.85*(1-e),0,0);
+  if(k>=1){state='maze';me.visible=false}return}
+ if(state=='maze'){
+  let sp=5.5;traps.forEach(o=>{const d=Math.hypot(p.x-o.x,p.z-o.z);
+   if(o.type==0&&d<.65)hurt(1,'踩到圖釘');if(o.type==1&&d<.75)sp=2;
+   if(o.type==2){const c=(t+o.o)%3.5;o.g.position.y=c<2.3?4:.5;if(c>=2.3&&d<.9)hurt(1,'被尺拍中')}});
+  if(state!='maze')return;move(dt,sp);
+  items.forEach(o=>{if(!o.done&&Math.hypot(p.x-o.g.position.x,p.z-o.g.position.z)<.8){o.done=true;o.g.visible=false;if(o.n<3){parts++;say('取得零件：'+o.name)}else{gun=true;say('發現隱藏道具：'+o.name+'！')}}});
+  const i=tile(p.x),j=tile(p.z);
+  if(i<0||j<0||i>=W){const e=exits.find(e=>Math.abs(e.i-i)+Math.abs(e.j-j)<=1);
+   if(gun&&e)return escaped();if(!e||!e.real)return lose('那是假出口，一隻大手早就等在外面。');if(parts<3)return lose('零件還沒蒐集完，飛不起來。');return escaped()}}
+ if(state=='run'){move(dt,5.5);if(Math.hypot(p.x-goal.x,p.z-goal.z)<1.4)return glide()}
+ if(state=='fight'){move(dt,6);if(keys.Space)shoot();
+  studs.forEach(s=>{s.flash-=dt;s.g.scale.setScalar(s.flash>0?1.05:1);if(s.hp<=0)s.g.position.y=Math.max(-40,s.g.position.y-dt*14)})}
+ if(state=='fight'&&boss){boss.flash-=dt;boss.g.scale.setScalar(boss.flash>0?1.55:1.5);
+  boss.cd-=dt;if(boss.cd<=0){attack();boss.cd=(boss.turn%4==0?5:3.4-level*.25)*(boss.hp<boss.max/2?.8:1)}
+  zones=zones.filter(z=>{z.t+=dt;const on=z.t>=z.warn;z.m.children.forEach(c=>c.material.color&&!c.material.map&&(c.material.opacity=on?.85:.35));
+   if(on&&z.test(p.x,p.z))hurt(1,'被老師的攻擊打中');if(z.t>z.warn+.35){S.remove(z.m);return false}return true});
+  shots=shots.filter(s=>{s.z+=(8+level)*dt;s.m.visible=s.z>=-edge();s.m.position.set(s.cx+4*s.f(s.z*.5),.6,s.z);
+   if(s.m.visible&&Math.hypot(p.x-s.m.position.x,p.z-s.z)<.75)hurt(1,'被函數圖形擊中');if(s.z>edge()){S.remove(s.m);return false}return true})}
+ if(state=='maze'||state=='run'||(state=='fight'&&!boss)){
+  atk-=dt;if(atk<=0){finger();const n=studs.filter(s=>s.hp>0).length;atk=state=='maze'?6-level*.8:state=='run'?1.6-level*.15:(3-level*.3)*(2/Math.max(n,1))**.5}
+  fingers=fingers.filter(f=>{f.t+=dt;const warn=1.5-level*.12;
+   f.g.position.y=f.t<warn?14-f.t/warn*7:f.t<warn+.15?.6:.6+(f.t-warn-.15)*14;
+   if(f.t>=warn&&f.t<warn+.15&&Math.hypot(p.x-f.g.position.x,p.z-f.g.position.z)<1.1)hurt(1,'被手指戳中');
+   if(f.t>warn+1){S.remove(f.g,f.sh);return false}return true})}
+ if(state=='king'){king+=dt;const a=Math.sin(king*.5)*.8,z=boss.g.position.z;cam.position.set(Math.sin(a)*20,19,z+Math.cos(a)*20);cam.lookAt(0,13,z);
+  if(king>7)panel('<h1>稱王成功！</h1><p>老師和全班都認輸了。</p>',[['乘紙飛機飛向下水道',cine]])}
+ if(state=='glide'){const turn=(keys.ArrowLeft||keys.KeyA?1:0)-(keys.ArrowRight||keys.KeyD?1:0),dive=keys.KeyW||keys.ArrowUp,up=keys.KeyS||keys.ArrowDown;
+  p.yaw+=turn*1.3*dt;const sp=dive?13:up?6:9;
+  if(stage==1){const dx=ring.position.x-fp.x,dz=ring.position.z-fp.z,d=Math.hypot(dx,dz);p.yaw=Math.atan2(-dx,-dz);fp.x+=dx/d*sp*dt;fp.z+=dz/d*sp*dt;fp.y+=(-30-fp.y)*Math.min(1,sp*dt/d);plane.position.copy(fp);plane.rotation.set(0,p.yaw,0);cam.position.set(fp.x+Math.sin(p.yaw)*7,fp.y+3.5,fp.z+Math.cos(p.yaw)*7);cam.lookAt(fp);
+   if(d<2)return cine();}
+  fp.x-=Math.sin(p.yaw)*sp*dt;fp.z-=Math.cos(p.yaw)*sp*dt;fp.y-=(dive?8:up?2:4)*dt;
+  plane.position.copy(fp);plane.rotation.set(dive?-.3:up?.2:0,p.yaw,turn*.4,'YXZ');
+  cam.position.set(fp.x+Math.sin(p.yaw)*7,fp.y+3.5,fp.z+Math.cos(p.yaw)*7);cam.lookAt(fp);
+  if(fp.y<=-30)next(level==5?'全部通關！':'安全降落！',Math.hypot(fp.x-ring.position.x,fp.z-ring.position.z)<6?'精準落在紅圈內。':'平安落地，下次挑戰紅圈。')}}
+
+let sw;
+function press(c){const L=c=='ArrowLeft'||c=='KeyQ',Rt=c=='ArrowRight'||c=='KeyE';
+ if(state=='sewer'){const d=L||c=='KeyA'?-1:Rt||c=='KeyD'?1:0;const inWall=sw.n>0&&sw.s-(sw.next-48)<6.5;
+  if(d&&!inWall)sw.lane=Math.max(-1,Math.min(1,sw.lane+d));
+  if(c=='Space'&&sw.cage&&sw.rats){sw.cage=false;sw.rats=false;$('fire').style.display='none';say('捕鼠籠啟動！老鼠全被清除',3)}}
+}
+function sewer(){S=new T.Scene();S.background=new T.Color('#0d1f1c');S.fog=new T.Fog('#0d1f1c',15,55);
+ S.add(new T.HemisphereLight(0xcfffe8,0x203020,.9));
+ const n=8,len=n*48+60;sw={s:0,lane:0,x:0,gap:14,next:40,n:0,total:n,right:0,flow:0,cage:false,rats:true,slow:0,objs:[],len};
+ skin(box(10,.4,len,'#2f6b5e',0,-.2,-len/2),'water',1,40);S.add(new T.DirectionalLight(0xbfffe0,.35));for(const a of[-1,1])for(let y=1;y<8;y+=1.3){box(.06,.08,len,'#252b25',a*4.98,y,-len/2);for(let z=(y*10|0)%4;z<len;z+=8)box(.06,1.2,.08,'#252b25',a*4.98,y+.65,-z)}for(let z=8;z<len;z+=12)for(const a of[-1,1])mesh(new T.TorusGeometry(.45,.12,8,20),'#555',a*4.7,5.5,-z);
+ for(const a of[-1,1]){skin(box(1,8,len,'#4a5248',a*5.5,4,-len/2),'brick',40,1);cyl(.35,.35,len,'#8a5a3a',a*4.7,5.5,-len/2).rotation.x=Math.PI/2}
+ for(let z=6;z<len;z+=6){box(11,.5,.5,'#333b34',0,7.8,-z);box(.2,.05,1.4,'#8fd8c8',(Math.random()-.5)*8,.03,-z)}
+ for(let k=0;k<n;k++){const z=40+k*48;for(const x of[-1.5,1.5])box(.4,7,6,'#6b3f34',x,3.5,-z-3);box(10,1.5,.6,'#6b3f34',0,6.5,-z)}
+ const e=40+n*48;skin(box(80,.5,30,'#e8cf8e',0,-.1,-e-28),'sand',5,2);box(160,.3,90,'#1d86b8',0,-.1,-e-88);ball(6,'#ffd23f',18,16,-e-90);
+ me=null;hp=HP();p={x:0,z:0,yaw:0,pit:0};state='sewer';
+ $('fire').style.display=$('dot').style.display=$('cd').style.display='none';$('map').style.display='block';
+ for(let z=4;z<len-40;z+=9){const a=z%2?1:-1;for(let k=0;k<5;k++)ball(.15+Math.random()*.3,'#4f7a32',a*4.95,Math.random()*2,-z-k*.35).scale.x=.3;glow(ball(.22,'#000',-a*4.8,4,-z),'#ffd27a');box(.3,.6,.3,'#333',-a*4.9,4,-z)}
+ say('老鼠追來了！圓盤左右換道，岔路自己選',4)}
+function thing(kind,lane,z){const g=group(lane*3,0,-z);
+ if(kind=='bottle'){const b=group(-1.1,.65,0,g);b.rotation.z=-1.57;shiny(lathe([[0,0],[.5,0],[.62,.12],[.56,.45],[.62,.7],[.62,1.5],[.55,1.75],[.24,2.15],[.24,2.4],[0,2.4]],'#6fd6a0',0,0,0,b),{transparent:true,opacity:.65,roughness:.05});cyl(.635,.635,.6,'#f4efd8',0,1.1,0,b);cyl(.29,.29,.22,'#e4573d',0,2.48,0,b)}
+ if(kind=='can'){cyl(.7,.7,1.4,'#c0392b',0,.7,0,g);for(const y of[.05,1.4])cyl(.73,.73,.12,'#c9ced3',0,y,0,g);cyl(.72,.72,.35,'#fff',0,.75,0,g)}
+ if(kind=='brush'){box(2.2,.4,.4,'#3f88c5',0,.4,0,g);for(let i=0;i<5;i++)for(const q of[-.1,.1])cyl(.05,.05,.6,'#fff',.4+i*.18,.85,q,g)}
+ if(kind=='soap'){box(1.8,.8,1,'#f29ca3',0,.4,0,g);for(let i=0;i<5;i++)ball(.12+i*.03,'#fff',-.8+i*.4,.9,.2,g)}
+ if(kind=='whirl'){for(const r of[.4,.8,1.2])mesh(new T.TorusGeometry(r,.1,6,24),'#dff',0,.1,0,g).rotation.x=1.57}
+ if(kind=='cheese'){cyl(.7,.7,.6,'#ffcc33',0,1,0,g,3)}
+ if(kind=='heart'){ball(.4,'#ff3b5c',-.25,1.2,0,g);ball(.4,'#ff3b5c',.25,1.2,0,g);cyl(.55,0,.7,'#ff3b5c',0,.75,0,g,4)}
+ sw.objs.push({g,kind,lane,z})}
+function branch(){const lane=sw.lane;sw.right=lane==1?sw.right+1:0;sw.n++;
+ const type=rnd(4),bad=['bottle','can','brush','soap','whirl'];sw.flow=type==0?2:type==1?-1.2:0;
+ for(let z=sw.next+10;z<sw.next+44&&z<40+sw.total*48-8;z+=type==2?9:13){const free=rnd(3)-1;
+  [-1,0,1].filter(l=>l!=free).slice(0,type==2?2:1).forEach(l=>thing(bad[rnd(5)],l,z));
+  if(type==3)thing(rnd(3)?'cheese':'heart',free,z)}
+ say(['順流！速度加快','逆流！阻力變大','垃圾堆，小心障礙','寶藏水道，有獎勵'][type],2);
+ if(sw.right==3&&sw.rats){sw.cage=true;$('fire').style.display='block';$('fire').textContent='捕鼠籠';say('發現隱藏武器：捕鼠籠！按下即可清除老鼠',4)}
+ sw.next+=48}
+function sewerUpdate(dt){const end=40+sw.total*48;sw.slow-=dt;
+ const sp=(sw.slow>0?5:10)+sw.flow;sw.s+=sp*dt;sw.x+=(sw.lane*3-sw.x)*Math.min(1,dt*9);
+ if(sw.n<sw.total&&sw.s>=sw.next)branch();
+ cam.position.set(sw.x,2.2+Math.sin(t*12)*.08,-sw.s);cam.rotation.set(-.08,0,0);
+ sw.pink-=dt;$('pink').style.opacity=sw.pink>0?1:0;
+ sw.objs=sw.objs.filter(o=>{if(Math.abs(o.z-sw.s)<.8&&Math.abs(o.lane*3-sw.x)<1.3){S.remove(o.g);
+   if(o.kind=='cheese'){sw.gap=Math.min(22,sw.gap+5);say('丟出乳酪，老鼠停下來搶食',1.5)}
+   else if(o.kind=='heart'){sw.pink=4;say('撿到愛心，眼前一片粉紅',2)}
+   else{sw.slow=1;hurt(1,'撞上障礙')}return false}
+  return o.z>sw.s-3});
+ if(state!='sewer')return;
+ if(sw.rats){sw.gap=Math.min(22,sw.gap+(sp-(9.2+level*.1+Math.min(.4,sw.n*.05)))*dt);if(sw.gap<=0)return lose('老鼠群追上你了。')}
+ const c=$('map').getContext('2d');c.clearRect(0,0,100,150);c.fillStyle='#000a';c.fillRect(0,0,100,150);
+ c.fillStyle='#4a9c8a';c.fillRect(20,0,60,150);c.fillStyle='#6b3f34';const fy=60-(sw.next-sw.s);if(sw.n<sw.total&&fy>0)for(const x of[38,60])c.fillRect(x,fy-6,3,6);
+ const dot=(x,y,col,r)=>{c.fillStyle=col;c.beginPath();c.arc(x,y,r,0,7);c.fill()};dot(50+sw.x*7,60,'#fff',5);
+ if(sw.rats)for(let k=0;k<5;k++)dot(30+k*10,64+sw.gap*3.6+(k%2)*6,'#ff2d2d',4);
+ if(sw.s>end+18){$('pink').style.opacity=0;$('map').style.display='none';next('抵達海邊！','你衝出下水道，看見了大海。')}}
+const HP=()=>[3,2,1][diff-1];
+let stage=1,diff=1,unlocked=1,cn=0,A;
+try{unlocked=+localStorage.getItem('deskMazeUnlock')||1}catch(e){}
+function home(){$('pink').style.opacity=0;stage=1;level=1;me=build();hp=HP();parts=0;gun=false;$('map').style.display=$('fire').style.display=$('dot').style.display=$('cd').style.display='none';
+ cam.position.set(0,W*C*1.2+10,W*C+10);cam.rotation.set(-.85,0,0);
+ panel('<h1>桌上迷宮大逃脫</h1><p>四關一輪：文具迷宮、下水道、大海、馬路。通關一個難度，才能解鎖下一個。<br>電腦用 WASD 或方向鍵，手機與平板用左下圓盤移動、拖曳畫面轉視角；第 1、4 關可按右側加速（電腦按 Shift）。<br>生命：簡單 3 顆、普通 2 顆、困難 1 顆。</p>',
+  ['簡單','普通','困難'].map((n,i)=>[i<unlocked?n:'🔒 '+n,i<unlocked?()=>{diff=i+1;level=i*2+1;stage=1;start()}:null]));
+ $('box').insertAdjacentHTML('beforeend','<p><a href="https://fareoh.github.io/crosstheroad/" target="_blank" rel="noopener">前往 Cross the Road 網站</a></p>')}
+const scene=bg=>{S=new T.Scene();S.background=new T.Color(bg);S.add(new T.HemisphereLight(0xffffff,0x506070,.8),new T.DirectionalLight(0xffffff,.45));me=null;$('map').style.display=$('fire').style.display=$('dot').style.display=$('cd').style.display='none'};
+function paper(){const g=group(),q=new T.BufferGeometry();q.setAttribute('position',new T.Float32BufferAttribute([0,0,-1.6,-1.3,.1,.8,0,-.1,.8,0,0,-1.6,0,-.1,.8,1.3,.1,.8,0,0,-1.6,0,-.1,.8,0,-.6,.8],3));q.computeVertexNormals();
+ g.add(new T.Mesh(q,new T.MeshLambertMaterial({color:'#fff',side:T.DoubleSide})));return g}
+function cine(){scene('#bcd6e0');state='cine';cn=0;
+ box(30,1,60,'#9a9a92',0,-.5,-15);for(const x of[-10,10])box(1,14,60,'#e9e2cc',x,7,-15);
+ for(const x of[-7,7])box(6,14,1,'#e9e2cc',x,7,0);box(8,4,1,'#e9e2cc',0,12,0);for(const x of[-4,4])box(.6,10,1.4,'#7a4a2a',x,5,0);
+ cyl(4,4,.1,'#050807',0,.02,-24,S,24);mesh(new T.TorusGeometry(4,.5,8,32),'#555',0,.1,-24).rotation.x=1.57;for(const x of[-2.6,2.6])box(.3,.3,6,'#666',x,.2,-24);
+ const pipe=mesh(new T.CylinderGeometry(4,4,60,20,1,true),'#35584c',0,-31,-24);pipe.material=new T.MeshLambertMaterial({color:'#35584c',side:T.BackSide});
+ for(let y=-6;y>-60;y-=6)mesh(new T.TorusGeometry(3.9,.25,8,28),'#8a5a3a',0,y,-24).rotation.x=1.57;
+ A=paper();say('紙飛機飛出教室門……',2.5)}
+function cineUpdate(dt){cn+=dt;const k=Math.min(1,cn/3.5);
+ if(cn<3.5){A.position.set(Math.sin(cn*3)*.5,6-k*k*3,14-38*k);A.rotation.set(-k*k*.5,0,Math.sin(cn*3)*.15);cam.position.set(0,9,A.position.z+11);cam.lookAt(A.position)}
+ else{const d=cn-3.5;A.position.set(Math.sin(d*5),3-d*17,-24);A.rotation.set(-1.57,d*5,0);cam.position.set(0,Math.min(9,A.position.y+9),-23);cam.lookAt(A.position);if(msgT<0)say('掉進下水道！',1)}
+ if(cn>6.3){stage=2;start()}}
+let hz,cars,batt,bird,me3,next3,special,fly;
+const flat=(geo,y)=>{const m=new T.Mesh(geo,red(.5));m.rotation.x=-Math.PI/2;m.position.y=y;S.add(m);return m};
+function swimmer(){const g=group();box(.9,.4,1.4,'#2a6fdb',0,.2,0,g);ball(.45,'#f1c7a1',0,.6,-1,g);ball(.47,'#3b2a20',0,.7,-.92,g);for(const q of[-1,1]){mesh(new T.TorusGeometry(.13,.04,8,16),'#222',q*.17,.65,-1.44,g);box(.3,.25,1,'#f1c7a1',q*.28,.15,1.1,g)}g.arms=[-.8,.8].map(x=>box(.3,.2,1.3,'#f1c7a1',x,.3,-.4,g));return g}
+function sea(){scene('#9fd8ef');state='sea';hp=HP();p={x:0,z:0};hz=[];next3=1.5;
+ skin(box(120,1,360,'#1d86b8',0,-.6,-150),'water',8,24);for(let z=0;z<300;z+=7)box(3,.05,.3,'#cdefff',(Math.random()-.5)*50,0,-z);
+ me3=swimmer();bird=group(0,30,-60);box(8,1.6,3,'#6b4226',0,0,0,bird);ball(1.4,'#fff',0,.6,2,bird);cyl(0,.5,1.4,'#ffcc33',0,.4,3.6,bird).rotation.x=1.57;
+ bird.wings=[-7,7].map(x=>box(8,.4,2.4,'#5a351f',x,.4,0,bird));for(const q of[-1,1]){ball(.2,'#111',q*.9,1,3,bird);box(.3,1.6,.3,'#ffcc33',q*1.2,-1.3,0,bird);for(const d of[-.4,0,.4])box(.15,.2,1,'#222',q*1.2+d,-2.1,.4,bird)}for(let i=-2;i<3;i++)box(.9,.2,3,'#fff',i*.8,0,-2.5,bird).rotation.y=i*.2;
+ bird.wings.forEach((w,n)=>{for(let i=0;i<5;i++)box(1.2,.2,2,'#3b2314',(n?1:-1)*(i*.8-.5),-.1,-1.6-i*.12,w)});for(let i=0;i<14;i++){const c=group((Math.random()-.5)*110,20+rnd(12),-40-i*20);for(let k=0;k<6;k++)ball(2+Math.random()*2,'#fff',k*2.4-6,Math.random(),Math.random()*2,c).castShadow=false}
+ say('往前游！紅圈代表魚或鳥屎的落點',4)}
+function drop(kind,x,z){const r=kind=='junk'?1.8:1.5,g=group(x,-9,z);
+ if(kind=='fish'){shiny(lathe([[0,-1.6],[.18,-1.3],[.45,-.6],[.72,.2],[.66,.8],[.4,1.35],[0,1.65]],'#e8703a',0,0,0,g),{metalness:.45}).scale.z=.65;cyl(.9,0,1,'#e8703a',0,-1.8,0,g,4);for(const q of[-1,1]){ball(.2,'#fff',q*.4,.8,.55,g);ball(.1,'#111',q*.42,.82,.72,g);box(.7,.1,.5,'#ffb347',q*.85,0,0,g).rotation.z=q*-.5}}
+ if(kind=='poop'){ball(.6,'#fffdf0',0,0,0,g);ball(.3,'#777',.2,.4,0,g)}
+ if(kind=='junk')box(1.8,1.8,1.8,'#8d6e53',0,0,0,g);
+ const c=flat(new T.CircleGeometry(r,28),.12);c.position.x=x;c.position.z=z;hz.push({kind,x,z,r,g,c,t:0})}
+function hazards(dt){const warn=1.6-level*.1;hz=hz.filter(h=>{h.t+=dt;const u=h.t-warn;
+ h.g.position.y=h.kind=='fish'?(u<0?-9:Math.sin(u*5)*4):u<0?-u/warn*18+.5:.5;
+ if(u>0&&u<.3&&Math.hypot(p.x-h.x,p.z-h.z)<h.r)hurt(1,h.kind=='fish'?'被魚撞上':h.kind=='poop'?'被鳥屎砸中':'被掉落物砸中');
+ if(u>.6){S.remove(h.g,h.c);return false}return true})}
+const held=(a,b)=>keys[a]||keys[b];
+function seaUpdate(dt){bird.wings.forEach((w,i)=>w.rotation.z=Math.sin(t*6)*.3*(i?1:-1));
+ if(state=='eagle'){fly+=dt;if(fly<2)bird.position.lerp(new T.Vector3(p.x,2,p.z),dt*3);else{bird.position.y+=dt*7;bird.position.z-=dt*9;me3.position.set(bird.position.x,bird.position.y-1.8,bird.position.z)}
+  cam.lookAt(bird.position);if(fly>5.5){stage=4;start()}return}
+ p.x=Math.max(-14,Math.min(14,p.x+((held('KeyD','ArrowRight')?1:0)-(held('KeyA','ArrowLeft')?1:0))*8*dt));
+ p.z-=6.5*dt;
+ me3.position.set(p.x,Math.sin(t*5)*.1,p.z);me3.arms.forEach((a,i)=>a.position.z=-.4+Math.sin(t*8+i*3)*.6);
+ bird.position.set(Math.sin(t*.7)*12,22,p.z-30);
+ next3-=dt;if(next3<0){next3=1-level*.1;drop(rnd(2)?'fish':'poop',p.x+(Math.random()-.5)*7,p.z-3-Math.random()*8)}
+ hazards(dt);if(state!='sea')return;
+ cam.position.set(p.x*.6,9,p.z+10);cam.lookAt(p.x*.6,0,p.z-6);
+ if(p.z<-220){state='eagle';fly=0;hz.forEach(h=>S.remove(h.g,h.c));hz=[];say('一隻老鷹把你抓起來了！',5)}}
+const glow=(m,c)=>{m.material=new T.MeshBasicMaterial({color:c});return m};
+function car(color){const g=group();if(state=='road')for(const z of[-.6,.6]){glow(box(.1,.3,.4,'#000',2.17,1.1,z,g),'#fff6c0');glow(box(.1,.3,.4,'#000',-2.17,1.1,z,g),'#ff2a2a')}const ex=(pts,depth,bevel,c)=>{const q=new T.Shape(pts.map(v=>new T.Vector2(...v)));return mesh(new T.ExtrudeGeometry(q,{depth,bevelEnabled:bevel>0,bevelSize:bevel,bevelThickness:bevel,bevelSegments:5}),c,0,0,-depth/2,g)};
+ shiny(ex([[-1.95,.6],[1.95,.6],[2,1.15],[1.15,1.4],[.55,2.22],[-.95,2.28],[-1.6,1.55],[-1.98,1.4]],1.76,.13,color));
+ shiny(ex([[-1.4,1.55],[-.9,2.12],[.48,2.08],[1,1.45]],2.08,0,'#1d3348'),{metalness:.9,roughness:.05});
+ for(const x of[-1.3,1.3])for(const z of[-1,1]){cyl(.5,.5,.3,'#181818',x,.5,z,g).rotation.x=1.57;cyl(.24,.24,.34,'#c9ced3',x,.5,z,g).rotation.x=1.57}for(const x of[-2.05,2.05])box(.25,.35,2.1,'#999',x,.65,0,g);for(const z of[-1.12,1.12])box(.22,.2,.3,'#222',.9,1.55,z,g);box(.06,.6,.08,'#111',-.15,1.8,1.05,g);return g}
+function road(){scene('#070a12');S.fog=new T.Fog('#070a12',12,62);S.children[0].intensity=.3;S.children[1].intensity=.15;state='road';hp=HP();p={x:0,z:0,air:0,yaw:0,pit:-.1};hz=[];cars=[];batt=[];next3=1.5;special=3;
+ skin(box(100,1,72,'#2a2d33',0,-.5,-36),'asphalt',8,6);for(const z of[5,-78])box(100,1,12,'#4a4844',0,-.45,z);
+ for(let z=12;z<=68;z+=8){for(let x=-45;x<=45;x+=8)box(3,.05,.25,'#eee',x,.02,-z+4);
+  const dir=(z/8|0)%2?1:-1,sp=7+level+Math.random()*4;for(let x=-45+rnd(10);x<40;x+=18+rnd(9)){const g=car(['#d64545','#3f6fb5','#eee','#59a96a'][rnd(4)]);g.position.set(x,0,-z);cars.push({g,v:dir*sp,loop:true})}}
+ for(let i=0;i<28+level*4;i++){const x=(Math.random()-.5)*34,z=-6-Math.random()*62,g=group(x,0,z);glow(box(1,.9,.7,'#000',0,.45,0,g),'#e6bb00');for(const a of[-.3,.3]){cyl(.1,.1,.2,a<0?'#222':'#d62828',a,1,0,g);box(1.04,.3,.74,'#222',0,.35,0,g)}batt.push({g,x,z})}
+ box(40,30,8,'#1b2130',0,15,-86);for(let x=-16;x<=16;x+=8)for(let y=8;y<28;y+=6)glow(box(3,3,.2,'#000',x,y,-81.9),(x+y)%3?'#ffcf6b':'#141824');box(6,5,.3,'#5a351f',0,2.5,-81.8);box(42,1.5,10,'#38415a',0,30.5,-86);box(10,.6,3,'#8a2f2f',0,5.8,-81);for(const x of[-3.5,3.5])box(.8,5.5,.8,'#777',x,2.7,-81);
+ for(let z=2;z>-80;z-=16)for(const x of[-20,20]){box(.3,7,.3,'#333',x,3.5,z);glow(ball(.45,'#000',x,7.2,z),'#ffb347')}for(let i=0;i<22;i++){const x=(i%2?1:-1)*(32+rnd(20)),z=-rnd(90),h=10+rnd(22);box(7,h,7,'#151a26',x,h/2,z);for(let y=2;y<h-1;y+=3)for(const q of[-2,0,2])if(rnd(3)==0)glow(box(.9,1.2,.1,'#000',x+q,y,z+3.55),'#e8c56a')}
+ for(let i=0;i<250;i++)glow(ball(.12,'#000',(Math.random()-.5)*160,25+rnd(35),-90-rnd(30)),'#cfd8ff');
+ say('穿越 72 公尺馬路，走到對面大樓！',4)}
+function roadUpdate(dt){
+ if(p.air>0){p.air-=dt;if(p.air<=0){p.air=0;p.yaw=0}}
+ else{const fw=(held('KeyW','ArrowUp')?1:0)-(held('KeyS','ArrowDown')?1:0),sd=(keys.KeyD?1:0)-(keys.KeyA?1:0)+sx();p.yaw+=turnIn()*2.4*dt;const c=Math.cos(p.yaw),n=Math.sin(p.yaw),v=(keys.ShiftLeft?11:7)*dt/(Math.hypot(fw,sd)||1);
+  p.x=Math.max(-18,Math.min(18,p.x+(c*sd-n*fw)*v));p.z=Math.min(3,p.z-(n*sd+c*fw)*v);
+  const b=batt.find(b=>Math.hypot(p.x-b.x,p.z-b.z)<.9);if(b){S.remove(b.g);batt.splice(batt.indexOf(b),1);p.air=1.4;hurtT=0;hurt(1,'踩到電瓶，轉著飛起來了')}}
+ if(state!='road')return;
+ next3-=dt;if(next3<0){next3=1.4-level*.15;drop('junk',p.x+(Math.random()-.5)*8,p.z-1-Math.random()*9)}
+ special-=dt;if(special<0){special=4.5-level*.4;const dir=rnd(2)?1:-1,tire=rnd(2),z=Math.min(-4,p.z-rnd(5));
+  const w=flat(new T.PlaneGeometry(100,2.4),.08);w.position.z=z;let g;
+  if(tire){g=group();const w=group(0,1.6,0,g);mesh(new T.TorusGeometry(1.1,.5,16,36),'#1a1a1a',0,0,0,w);cyl(.35,.35,.5,'#c9ced3',0,0,0,w).rotation.x=1.57;for(let i=0;i<4;i++)box(.18,1.9,.2,'#aaa',0,0,0,w).rotation.z=i*.785}else{g=car('#ff7a00');g.rotation.y=dir<0?Math.PI:0}
+  g.position.set(-dir*55,0,z);say((dir>0?'左':'右')+'側'+(tire?'輪胎':'高速車')+'衝過來！',1.3);cars.push({g,v:dir*(tire?20:36),wait:1.2,w,tire})}
+ cars=cars.filter(c=>{if(c.wait>0){c.wait-=dt;return true}if(c.w){S.remove(c.w);c.w=null}
+  const q=c.g.position;q.x+=c.v*dt;if(c.tire)c.g.children[0].rotation.z-=c.v*dt;
+  if(c.loop){if(q.x>48)q.x-=96;if(q.x<-48)q.x+=96;c.g.rotation.y=c.v<0?Math.PI:0}
+  if(!p.air&&Math.abs(p.x-q.x)<(c.tire?1.6:2.3)&&Math.abs(p.z-q.z)<1.3)hurt(1,c.tire?'被輪胎撞到':'被車撞到');
+  if(!c.loop&&Math.abs(q.x)>60){S.remove(c.g);return false}return true});
+ if(p.air<0)p.air=0;hazards(dt);if(state!='road')return;
+ const up=p.air>0?Math.sin(Math.PI*p.air/1.4)*6:0;cam.position.set(p.x,1.8+up,p.z);cam.rotation.set(p.pit,p.yaw+(p.air>0?(1.4-p.air)/1.4*Math.PI*4:0),0);
+ if(p.z<=-73){if(diff==unlocked&&diff<3){unlocked++;try{localStorage.setItem('deskMazeUnlock',unlocked)}catch(e){}}
+  panel('<h1>全部通關！</h1><p>你抵達對面大樓了。'+(diff<3?'下一個難度已解鎖。':'最高難度完成！')+'</p>',[['回到首頁',home]])}}
+const pad=$('pad'),knob=pad.firstChild;let stickId=null,jx=0;
+const sx=()=>stickId!=null&&Math.abs(jx)>.25?Math.sign(jx):0;
+const turnIn=()=>(keys.ArrowLeft||keys.KeyQ?1:0)-(keys.ArrowRight||keys.KeyE?1:0);
+function stick(x,y){if(pad.className=='lr')y=0;jx=x;const m=pad.offsetWidth*.3;knob.style.transform=`translate(${x*m}px,${y*m}px)`;
+ keys.KeyW=y<-.35;keys.KeyS=y>.35;
+ for(const[k,on]of[['ArrowLeft',x<-.5],['ArrowRight',x>.5]]){const v=on&&pad.className=='lr';if(v&&!keys[k]&&state!='menu')press(k);keys[k]=v}}
+function drag(e){const r=pad.getBoundingClientRect(),x=(e.clientX-r.left-r.width/2)/(r.width*.35),y=(e.clientY-r.top-r.height/2)/(r.width*.35),l=Math.max(1,Math.hypot(x,y));stick(x/l,y/l)}
+pad.onpointerdown=e=>{e.preventDefault();stickId=e.pointerId;pad.setPointerCapture(e.pointerId);drag(e)};
+pad.onpointermove=e=>{if(e.pointerId==stickId)drag(e)};
+pad.onpointerup=pad.onpointercancel=e=>{if(e.pointerId==stickId){stickId=null;stick(0,0)}};
+let prev=0;R.setAnimationLoop(now=>{const dt=Math.min(.05,(now-prev)/1000);prev=now;if(state!='menu')update(dt);
+ if(S){light();R.render(S,cam)}if(state!='menu'&&dt>.04)slowT+=dt;else slowT=Math.max(0,slowT-dt*.5);if(slowT>4&&R.shadowMap.enabled){R.shadowMap.enabled=false;S.traverse(o=>o.material&&(o.material.needsUpdate=true))}
+ $('hp').textContent=S?'體力 '+'❤'.repeat(Math.max(hp,0)):'';$('info').textContent=state=='cine'?'':stage==2?'第2關　岔路 '+sw.n+'/'+sw.total:stage==4?'第4關　馬路 '+Math.max(0,Math.min(72,-p.z|0))+'/72 m':stage==3?'第3關　游泳 '+Math.min(220,-p.z|0)+'/220 m':S?'第1關　零件 '+parts+'/3'+(gun?'　🔫':'')+(boss?'　老師 '+Math.max(boss.hp,0)+'/'+boss.max:''):''});
+
+onkeydown=e=>{if(!e.repeat&&state!='menu')press(e.code);keys[e.code]=true;if(e.code=='Space'||e.code.startsWith('Arrow'))e.preventDefault()};onkeyup=e=>keys[e.code]=false;
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=e=>{e.preventDefault();b.releasePointerCapture(e.pointerId);keys[b.dataset.k]=true;if(state!='menu')press(b.dataset.k)};b.onpointerup=b.onpointerleave=b.onpointercancel=()=>keys[b.dataset.k]=false});
+let look=null;const cv=R.domElement;
+function turn(dx,dy){if(state!='maze'&&state!='fight'&&state!='run'&&state!='road')return;if(dx||dy)p.tyaw=null;p.yaw-=dx*.004;p.pit=Math.max(-.7,Math.min(1.1,p.pit-dy*.004))}
+cv.onpointerdown=e=>{look={id:e.pointerId,x:e.clientX,y:e.clientY};if(e.pointerType=='mouse'){if(document.pointerLockElement){shoot()}else try{const r=cv.requestPointerLock();r&&r.catch(()=>{})}catch(_){}}};
+onpointermove=e=>{if(document.pointerLockElement)turn(e.movementX,e.movementY);else if(look&&e.pointerId==look.id){turn(e.clientX-look.x,e.clientY-look.y);look.x=e.clientX;look.y=e.clientY}};
+onpointerup=onpointercancel=e=>{if(look&&e.pointerId==look.id)look=null};
+
+home();
+</script></body></html>
